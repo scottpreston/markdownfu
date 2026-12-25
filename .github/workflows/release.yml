@@ -1,0 +1,169 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    env:
+      ARCHIVE: build/MarkdownFu.xcarchive
+      APP: build/MarkdownFu.xcarchive/Products/Applications/MarkdownFu.app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version from tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "DMG=build/MarkdownFu-$VERSION.dmg" >> "$GITHUB_ENV"
+          xcodebuild -version
+
+      - name: Check signing secrets
+        id: secrets
+        env:
+          DEVELOPER_ID_P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          DEVELOPMENT_TEAM: ${{ secrets.DEVELOPMENT_TEAM }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+        run: |
+          set=0; missing=""
+          for name in DEVELOPER_ID_P12_BASE64 DEVELOPER_ID_P12_PASSWORD DEVELOPMENT_TEAM NOTARY_KEY_ID NOTARY_ISSUER_ID NOTARY_KEY_P8_BASE64; do
+            if [ -n "${!name}" ]; then set=$((set+1)); else missing="$missing $name"; fi
+          done
+          if [ "$set" -eq 6 ]; then
+            echo "signing=true" >> "$GITHUB_OUTPUT"
+          elif [ "$set" -eq 0 ]; then
+            echo "::warning::No signing secrets: building an unsigned DMG as a workflow artifact only. No GitHub Release will be published."
+            echo "signing=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Signing secrets are incomplete. Missing:$missing"
+            exit 1
+          fi
+
+      - name: Test
+        run: |
+          xcodebuild test \
+            -project MarkdownFu.xcodeproj \
+            -scheme MarkdownFu \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/DerivedData
+
+      - name: Import Developer ID certificate
+        if: steps.secrets.outputs.signing == 'true'
+        env:
+          DEVELOPER_ID_P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          echo "$DEVELOPER_ID_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$KEYCHAIN"
+
+      - name: Archive (Developer ID)
+        if: steps.secrets.outputs.signing == 'true'
+        env:
+          DEVELOPMENT_TEAM: ${{ secrets.DEVELOPMENT_TEAM }}
+        run: |
+          xcodebuild archive \
+            -project MarkdownFu.xcodeproj \
+            -scheme MarkdownFu \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -archivePath "$ARCHIVE" \
+            -derivedDataPath build/DerivedData \
+            ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Developer ID Application" \
+            DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" \
+            OTHER_CODE_SIGN_FLAGS="--timestamp"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: Archive (unsigned test build)
+        if: steps.secrets.outputs.signing != 'true'
+        run: |
+          xcodebuild archive \
+            -project MarkdownFu.xcodeproj \
+            -scheme MarkdownFu \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -archivePath "$ARCHIVE" \
+            -derivedDataPath build/DerivedData \
+            ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+
+      - name: Verify both architectures
+        run: scripts/verify-archs.sh "$APP"
+
+      - name: Build DMG
+        run: scripts/make-dmg.sh "$APP" "$DMG"
+
+      - name: Sign, notarize and staple DMG
+        if: steps.secrets.outputs.signing == 'true'
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+        run: |
+          codesign --sign "Developer ID Application" --timestamp "$DMG"
+          KEY="$RUNNER_TEMP/notary.p8"
+          echo "$NOTARY_KEY_P8_BASE64" | base64 --decode > "$KEY"
+          RESULT="$(xcrun notarytool submit "$DMG" --key "$KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait --output-format json)"
+          echo "$RESULT"
+          STATUS="$(echo "$RESULT" | jq -r .status)"
+          if [ "$STATUS" != "Accepted" ]; then
+            ID="$(echo "$RESULT" | jq -r .id)"
+            xcrun notarytool log "$ID" --key "$KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID"
+            rm "$KEY"
+            echo "::error::Notarization status: $STATUS"
+            exit 1
+          fi
+          rm "$KEY"
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+
+      - name: Checksum
+        run: |
+          cd build
+          shasum -a 256 "MarkdownFu-$VERSION.dmg" > "MarkdownFu-$VERSION.dmg.sha256"
+          cat "MarkdownFu-$VERSION.dmg.sha256"
+
+      - name: Publish GitHub Release
+        if: steps.secrets.outputs.signing == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$DMG" "$DMG.sha256" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$DMG" "$DMG.sha256" \
+              --title "MarkdownFu $VERSION" --generate-notes --verify-tag
+          fi
+
+      - name: Upload unsigned test build
+        if: steps.secrets.outputs.signing != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MarkdownFu-${{ env.VERSION }}-unsigned
+          path: |
+            ${{ env.DMG }}
+            ${{ env.DMG }}.sha256
+
+      - name: Remove signing keychain
+        if: always() && steps.secrets.outputs.signing == 'true'
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db"

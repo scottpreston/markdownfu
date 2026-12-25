@@ -1,0 +1,16 @@
+# Local scratch (icon source art, notes)
+tmp/
+
+# Xcode
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+
+# Release outputs
+*.dmg
+*.dmg.sha256
+
+# macOS
+.DS_Store
