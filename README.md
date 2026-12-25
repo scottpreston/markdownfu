@@ -20,7 +20,19 @@ A fast, read-only Markdown viewer for macOS. Open a `.md` file from Finder and r
    ```
 3. Open the DMG and drag **MarkdownFu** onto **Applications**.
 
-The app is signed with a Developer ID and notarized by Apple, so it opens without a Gatekeeper warning.
+### First launch
+
+MarkdownFu isn't signed with an Apple Developer ID, so the first time you open it macOS says it "could not verify" the app. To allow it once:
+
+1. Open MarkdownFu from Applications and click **Done** on the warning.
+2. Open **System Settings › Privacy & Security**, scroll down, and click **Open Anyway** next to the MarkdownFu message.
+3. Confirm with your password. MarkdownFu opens normally from then on.
+
+Or from Terminal:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/MarkdownFu.app
+```
 
 To make MarkdownFu the default viewer, select a `.md` file in Finder, choose **File › Get Info**, pick MarkdownFu under **Open with**, then click **Change All…**.
 
@@ -83,27 +95,16 @@ Pull requests and pushes to `main` run the tests (`.github/workflows/ci.yml`).
 Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`:
 
 1. Run the tests.
-2. Archive a universal Release build and check that it has both the arm64 and x86_64 slices.
+2. Archive a universal Release build (ad-hoc signed) and check that it has both the arm64 and x86_64 slices.
 3. Package `MarkdownFu.app` with an Applications shortcut in a compressed DMG.
-4. Sign the app and DMG with Developer ID, then notarize and staple the DMG.
-5. Attach `MarkdownFu-<version>.dmg` and its `.sha256` to the GitHub Release for the tag.
+4. Attach `MarkdownFu-<version>.dmg` and its `.sha256` to the GitHub Release for the tag.
 
-Without signing secrets, the workflow builds an unsigned DMG and keeps it only as a workflow artifact. No release is published. If only some of the secrets are set, the workflow fails.
+No Apple account, certificates or secrets are needed.
 
-### Signing secrets (one-time setup)
-
-Add these under **Settings › Secrets and variables › Actions**:
-
-| Secret | Value |
-|---|---|
-| `DEVELOPER_ID_P12_BASE64` | Your *Developer ID Application* certificate and private key, exported from Keychain Access as `.p12`, then `base64 -i cert.p12 \| pbcopy` |
-| `DEVELOPER_ID_P12_PASSWORD` | The password you set when exporting the `.p12` |
-| `DEVELOPMENT_TEAM` | Your 10-character Apple Team ID |
-| `NOTARY_KEY_ID` | Key ID of an App Store Connect API key (Users and Access › Integrations › Team Keys, *Developer* role) |
-| `NOTARY_ISSUER_ID` | Issuer ID shown on that page |
-| `NOTARY_KEY_P8_BASE64` | The downloaded `AuthKey_XXXX.p8`, then `base64 -i AuthKey_XXXX.p8 \| pbcopy` |
-
-The API key is used only to send the DMG to Apple's notary service. Nothing is submitted to the App Store.
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
 
 ## License
 
