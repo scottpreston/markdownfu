@@ -34,7 +34,7 @@ Or from Terminal:
 xattr -dr com.apple.quarantine /Applications/MarkdownFu.app
 ```
 
-To make MarkdownFu the default viewer, select a `.md` file in Finder, choose **File › Get Info**, pick MarkdownFu under **Open with**, then click **Change All…**.
+To make MarkdownFu the default viewer, choose **MarkdownFu › Make Default for Markdown Files…** and confirm. Or select a `.md` file in Finder, choose **File › Get Info**, pick MarkdownFu under **Open with**, then click **Change All…**.
 
 ## Using it
 
@@ -45,6 +45,7 @@ To make MarkdownFu the default viewer, select a `.md` file in Finder, choose **F
 | Reload manually | ⌘R (normally automatic) |
 | Find | ⌘F, then ⌘G / ⇧⌘G for next and previous |
 | Zoom | ⌘+ / ⌘− / ⌘0 |
+| Light / dark | **View › Appearance**: Use System Setting, Light or Dark (remembered) |
 
 Links: `#anchors` scroll within the page. Relative links to `.md` or `.markdown` files open in MarkdownFu. `http` and `https` links open in your default browser. Other links do nothing.
 

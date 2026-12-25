@@ -4,12 +4,12 @@ import AppKit
 /// the key window's DocumentWindowController via the responder chain.
 @MainActor
 enum MainMenu {
-    static func build(recentMenuDelegate: RecentDocumentsMenuDelegate) -> NSMenu {
+    static func build(recentMenuDelegate: RecentDocumentsMenuDelegate, appTarget: AppDelegate) -> NSMenu {
         let main = NSMenu()
-        main.addItem(submenu(appMenu()))
+        main.addItem(submenu(appMenu(appTarget)))
         main.addItem(submenu(fileMenu(recentMenuDelegate)))
         main.addItem(submenu(editMenu()))
-        main.addItem(submenu(viewMenu()))
+        main.addItem(submenu(viewMenu(appTarget)))
         let window = windowMenu()
         main.addItem(submenu(window))
         NSApp.windowsMenu = window
@@ -29,9 +29,13 @@ enum MainMenu {
         return item
     }
 
-    private static func appMenu() -> NSMenu {
+    private static func appMenu(_ appTarget: AppDelegate) -> NSMenu {
         let menu = NSMenu(title: "MarkdownFu")
         menu.addItem(item("About MarkdownFu", #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
+        menu.addItem(.separator())
+        let makeDefault = item("Make Default for Markdown Files…", #selector(AppDelegate.makeDefaultViewer(_:)))
+        makeDefault.target = appTarget
+        menu.addItem(makeDefault)
         menu.addItem(.separator())
         let services = NSMenu(title: "Services")
         NSApp.servicesMenu = services
@@ -77,9 +81,21 @@ enum MainMenu {
         return menu
     }
 
-    private static func viewMenu() -> NSMenu {
+    private static func viewMenu(_ appTarget: AppDelegate) -> NSMenu {
         let menu = NSMenu(title: "View")
         menu.addItem(item("Reload", #selector(DocumentWindowController.reloadFromDisk(_:)), "r"))
+        menu.addItem(.separator())
+        let appearance = NSMenu(title: "Appearance")
+        for setting in AppearanceSetting.allCases {
+            let entry = item(setting.title, #selector(AppDelegate.chooseAppearance(_:)))
+            entry.target = appTarget
+            entry.representedObject = setting.rawValue
+            appearance.addItem(entry)
+            if setting == .system { appearance.addItem(.separator()) }
+        }
+        let appearanceItem = item("Appearance", nil)
+        appearanceItem.submenu = appearance
+        menu.addItem(appearanceItem)
         menu.addItem(.separator())
         menu.addItem(item("Actual Size", #selector(DocumentWindowController.actualSizeReader(_:)), "0"))
         menu.addItem(item("Zoom In", #selector(DocumentWindowController.zoomInReader(_:)), "+"))

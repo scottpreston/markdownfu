@@ -1,6 +1,7 @@
 import AppKit
 
 @main
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private static var retained: AppDelegate?
 
@@ -19,7 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = MainMenu.build(recentMenuDelegate: recentMenuDelegate)
+        NSApp.appearance = AppearanceSetting.current.nsAppearance
+        NSApp.mainMenu = MainMenu.build(recentMenuDelegate: recentMenuDelegate, appTarget: self)
         ContentRules.shared.compile()
     }
 
@@ -38,4 +40,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+    // MARK: - Menu actions
+
+    @objc func makeDefaultViewer(_ sender: Any?) {
+        DefaultViewer.makeDefault()
+    }
+
+    @objc func chooseAppearance(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let setting = AppearanceSetting(rawValue: raw) else {
+            preconditionFailure("Appearance menu item without a valid setting")
+        }
+        AppearanceSetting.apply(setting)
+    }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(chooseAppearance(_:)) {
+            item.state = (item.representedObject as? String) == AppearanceSetting.current.rawValue ? .on : .off
+        }
+        return true
+    }
 }
